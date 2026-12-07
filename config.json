@@ -9,7 +9,12 @@
     "Allow",
     "Allow once",
     "Allow for this chat",
-    "Always allow"
+    "Always allow",
+    "Zulassen",
+    "Erlauben",
+    "Nur dieses Mal erlauben",
+    "Für diesen Chat zulassen",
+    "Immer zulassen"
   ],
   "denyLabels": [
     "拒绝",
@@ -25,24 +30,38 @@
     "Delete",
     "Remove",
     "Reset",
-    "Uninstall"
+    "Uninstall",
+    "Ablehnen",
+    "Nicht erlauben",
+    "Nicht zulassen",
+    "Abbrechen",
+    "Löschen",
+    "Entfernen",
+    "Deinstallieren",
+    "Zurücksetzen"
   ],
   "preferLabels": [
     "允许在此对话中使用",
     "Allow for this chat",
+    "Für diesen Chat zulassen",
     "始终允许",
     "Always allow",
+    "Immer zulassen",
     "允许一次",
     "Allow once",
+    "Nur dieses Mal erlauben",
     "允许",
-    "Allow"
+    "Allow",
+    "Zulassen",
+    "Erlauben"
   ],
   "follow": true,
   "switchBack": true,
   "followCooldown": 120,
   "attentionMarkers": [
     "需要注意",
-    "Needs attention"
+    "Needs attention",
+    "Maßnahme erforderlich"
   ],
   "pressDelay": [
     0.4,
@@ -57,7 +76,13 @@
   "rejectLabels": [
     "拒绝",
     "不允许",
+    "取消",
     "Deny",
-    "Don't allow"
+    "Don't allow",
+    "Cancel",
+    "Ablehnen",
+    "Nicht erlauben",
+    "Nicht zulassen",
+    "Abbrechen"
   ]
 }

@@ -41,7 +41,8 @@ private func frame(_ position: CFTypeRef?, _ size: CFTypeRef?) -> CGRect? {
 /// 重读时只要求"这张卡里还有同名允许按钮"，不再要求正文逐字一致：
 /// 卡片会因为流式输出而改写，逐字比对会把正常按压全部判成过期。
 private func hasApprovalButton(_ node: InterfaceNode, label: String) -> Bool {
-    if node.role == "AXButton", node.id == "tab_stop_" + label { return true }
+    if node.role == "AXButton", node.id.hasPrefix("tab_stop_"),
+       LabelPolicy.label(String(node.id.dropFirst("tab_stop_".count))) == label { return true }
     return node.children.contains { hasApprovalButton($0, label: label) }
 }
 
@@ -147,22 +148,36 @@ private struct TreeReader {
         // sidebar buttons. A diagnostic dump can still request the raw tree.
         if !includeDecorations && info.role == "AXButton",
            info.identifier.hasPrefix("tab_stop_") || info.identifier.hasPrefix(InterfaceModel.sidebarPrefix) { return node }
+        // Skip off-screen sidebar rows when AXVisibleRows is supported; off-screen
+        // rows are never actionable and reading hundreds of virtualized rows burns
+        // the node/time budget and triggers -25202 on recycled elements.
+        let rawChildren: [AXUIElement]
+        if !includeDecorations && info.role == "AXOutline",
+           case (.success, let visible as [AXUIElement]) = readAX(element, "AXVisibleRows") {
+            var rows = visible
+            if case (.success, let selected as [AXUIElement]) = readAX(element, "AXSelectedRows") {
+                for row in selected where !rows.contains(where: { CFEqual($0, row) }) { rows.append(row) }
+            }
+            rawChildren = rows
+        } else {
+            rawChildren = info.children
+        }
         // 判断这一层是不是"会话正文"：滚动区且子节点里没有边栏大纲。
-        let isSidebar = info.role == "AXScrollArea" && info.children.contains { readAX($0, "AXRole").1 as? String == "AXOutline" }
+        let isSidebar = info.role == "AXScrollArea" && rawChildren.contains { readAX($0, "AXRole").1 as? String == "AXOutline" }
         let entersTranscript = !inTranscript && info.role == "AXScrollArea" && !isSidebar
         let transcript = inTranscript || entersTranscript
         // 会话记录只会往后追加，最新一轮（确认卡在这里）在子节点末尾。Gemini 对每个
         // 消息组要 0.2~0.5 秒，正序读常常在到达它之前就超时，所以正文一律倒序：
         // 先读最新内容，读到带确认按钮的那一枝就停下，不再读更老的消息。
-        let ordered = transcript ? Array(info.children.reversed()) : info.children
+        let ordered = transcript ? Array(rawChildren.reversed()) : rawChildren
         for child in ordered {
             guard withinBudget(depth + 1) else { break }
             if let result = read(child, depth: depth + 1, clip: nextClip, clippingAncestors: nextAncestors,
                                  inTranscript: transcript) {
                 node.children.append(result)
-                // 只在"消息"这一层停止：卡片所在的那一轮要整条读完，
-                // 否则会漏掉同组的拒绝按钮，整张卡就判定不出可批准项。
-                if entersTranscript, result.hasApproval { break }
+                // 只在"消息"这一层（AXRow）停止：Gemini 1.153+ 在 AXScrollArea 内多了一层
+                // AXGroup 包裹所有 AXRow，所以不能只在 entersTranscript 时判断。
+                if transcript, result.role == "AXRow", result.hasApproval { break }
             }
         }
         return node
@@ -409,7 +424,7 @@ final class AccessibilitySession {
                   latest.elements.contains(where: { CFEqual($0, window.elements[key]) }),
                   latest.elements.contains(where: { CFEqual($0, window.elements[binding.reject]) }),
                   let rejectID = readAX(window.elements[binding.reject], "AXIdentifier").1 as? String,
-                  rejectID.hasPrefix("tab_stop_"), policy.reject.contains(LabelPolicy.label(String(rejectID.dropFirst("tab_stop_".count))))
+                  rejectID.hasPrefix("tab_stop_"), LabelPolicy.containsExact(policy.reject, LabelPolicy.label(String(rejectID.dropFirst("tab_stop_".count))))
             else { return staleReason("重读卡片校验失败") }
         case .navigate(let navigation):
             guard let found = window.interpreted.rowKeys[navigation.to] else { return staleReason("侧边栏没有目标会话") }

@@ -1,40 +1,68 @@
 import Foundation
 
 struct LabelPolicy {
-    var allow = ["允许", "允许一次", "允许在此对话中使用", "始终允许", "Allow", "Allow once", "Allow for this chat", "Always allow"]
-    var deny = ["拒绝", "不允许", "取消", "删除", "移除", "卸载", "重置", "Deny", "Don't allow", "Cancel", "Delete", "Remove", "Reset", "Uninstall"]
-    var prefer = ["允许在此对话中使用", "Allow for this chat", "始终允许", "Always allow", "允许一次", "Allow once", "允许", "Allow"]
-    var reject = ["拒绝", "不允许", "Deny", "Don't allow"]
-    var attention = ["需要注意", "Needs attention"]
+    var allow = [
+        "允许", "允许一次", "允许在此对话中使用", "始终允许",
+        "Allow", "Allow once", "Allow for this chat", "Always allow",
+        "Zulassen", "Erlauben", "Nur dieses Mal erlauben", "Für diesen Chat zulassen", "Immer zulassen",
+    ]
+    var deny = [
+        "拒绝", "不允许", "取消", "删除", "移除", "卸载", "重置",
+        "Deny", "Don't allow", "Cancel", "Delete", "Remove", "Reset", "Uninstall",
+        "Ablehnen", "Nicht erlauben", "Nicht zulassen", "Abbrechen", "Löschen", "Entfernen", "Deinstallieren", "Zurücksetzen",
+    ]
+    var prefer = [
+        "允许在此对话中使用", "Allow for this chat", "Für diesen Chat zulassen",
+        "始终允许", "Always allow", "Immer zulassen",
+        "允许一次", "Allow once", "Nur dieses Mal erlauben",
+        "允许", "Allow", "Zulassen", "Erlauben",
+    ]
+    var reject = [
+        "拒绝", "不允许", "取消",
+        "Deny", "Don't allow", "Cancel",
+        "Ablehnen", "Nicht erlauben", "Nicht zulassen", "Abbrechen",
+    ]
+    var attention = ["需要注意", "Needs attention", "Maßnahme erforderlich"]
 
     static func label(_ value: String) -> String {
         var value = value
-        for suffix in ["，键盘快捷键", ", keyboard shortcut", "（键盘快捷键", " (keyboard shortcut"] {
+        for suffix in ["，键盘快捷键", ", keyboard shortcut", "（键盘快捷键", " (keyboard shortcut", ", Tastenkombination", " (Tastenkombination"] {
             if let range = value.range(of: suffix) { value = String(value[..<range.lowerBound]) }
         }
         return value.replacingOccurrences(of: "’", with: "'")
             .replacingOccurrences(of: "\u{00a0}", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func containsExact(_ list: [String], _ target: String) -> Bool {
+        list.contains { $0.caseInsensitiveCompare(target) == .orderedSame }
+    }
+
     func approvalLabel(id: String, text: [String]) -> String? {
         guard id.hasPrefix("tab_stop_") else { return nil }
         let label = Self.label(String(id.dropFirst("tab_stop_".count)))
-        guard allow.contains(label), !([label] + text.map(Self.label)).contains(where: { s in
+        guard Self.containsExact(allow, label), !([label] + text.map(Self.label)).contains(where: { s in
             deny.contains { !($0.isEmpty) && s.localizedCaseInsensitiveContains($0) }
         }) else { return nil }
         return label
     }
 
     func needsAttention(_ text: [String]) -> Bool {
-        text.contains { s in
+        let separators = CharacterSet(charactersIn: "\n,，。")
+        return text.contains { s in
             attention.contains { marker in
-                // The state is appended to the AX description. A title containing
-                // the same phrase must not count as a badge.
+                // Legacy Gemini wrapped titles in quotes ("“Title”, Needs attention")
+                // so a phrase inside quotes must not count as a badge. Newer versions
+                // (e.g. 1.153+) emit unquoted "Title, Badge" or "Badge, Title".
                 let pairs: [(Character, Character)] = [("“", "”"), ("\"", "\""), ("「", "」")]
-                guard let pair = pairs.first(where: { s.first == $0.0 }),
-                      let close = s.dropFirst().lastIndex(of: pair.1) else { return false }
-                let fields = s[s.index(after: close)...].components(separatedBy: CharacterSet(charactersIn: "\n,，。"))
-                return fields.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == marker }
+                if let pair = pairs.first(where: { s.first == $0.0 }),
+                   let close = s.dropFirst().lastIndex(of: pair.1) {
+                    let fields = s[s.index(after: close)...].components(separatedBy: separators)
+                    return fields.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == marker }
+                }
+                let fields = s.components(separatedBy: separators)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                guard fields.count >= 2 else { return false }
+                return fields.contains(marker)
             }
         }
     }
@@ -86,6 +114,7 @@ enum InterfaceModel {
         let label: String
         let reject: Bool
         let actionable: Bool
+        let selected: Bool
         let ancestors: [Int] // innermost first, stops at the transcript row
     }
 
@@ -110,8 +139,8 @@ enum InterfaceModel {
                ancestry.contains(where: { $0.role == "AXScrollArea" }),
                !ancestry.contains(where: { ["AXOutline", "AXSheet", "AXDialog"].contains($0.role) }) {
                 let label = LabelPolicy.label(String(node.id.dropFirst("tab_stop_".count)))
-                let isReject = policy.reject.contains(label)
-                if isReject || policy.allow.contains(label) {
+                let isReject = LabelPolicy.containsExact(policy.reject, label)
+                if isReject || LabelPolicy.containsExact(policy.allow, label) {
                     var containers: [Int] = []
                     for ancestor in ancestry.reversed() {
                         guard boundaries.contains(ancestor.role) else { break }
@@ -120,6 +149,7 @@ enum InterfaceModel {
                     }
                     controls.append(Control(key: node.key, label: label, reject: isReject,
                                             actionable: !isReject && node.actionable && policy.approvalLabel(id: node.id, text: node.text) != nil,
+                                            selected: node.selected,
                                             ancestors: containers))
                 }
             }
@@ -162,7 +192,7 @@ enum InterfaceModel {
                     let id = CardID(scope: scope, body: text)
                     let choices = cluster.filter(\.actionable)
                     let preferred = (policy.prefer + policy.allow).lazy.compactMap { label in
-                        choices.first { $0.label == label }
+                        choices.first { $0.label.caseInsensitiveCompare(label) == .orderedSame }
                     }.first
                     // 只要同一张卡里没有两个同名的允许按钮就不算歧义；
                     // 不再要求"必须恰好有一个拒绝按钮"——那会让没配拒绝文案的卡永远不被按。
@@ -193,9 +223,12 @@ enum InterfaceModel {
                       cluster.contains(where: \.reject),
                       cluster.allSatisfy({ !claimed.contains($0.key) }) else { continue }
                 claimed.formUnion(cluster.map(\.key))
+                // Already-answered cards inside expanded thinking blocks keep their buttons
+                // enabled in AX with AXSelected=true on the chosen decision.
+                if cluster.contains(where: \.selected) { continue }
                 record(c, container: key, cluster: cluster, paired: true)
             }
-            for control in controls where !claimed.contains(control.key) {
+            for control in controls where !claimed.contains(control.key) && !control.selected {
                 if let key = control.ancestors.first { record(control, container: key, cluster: [control], paired: false) }
                 else { uncertainControls = true }
             }

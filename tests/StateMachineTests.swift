@@ -80,6 +80,8 @@ struct Tests {
             ("unreadable card body marks absence evidence incomplete", bodyUnavailable),
             ("card fingerprint preserves sequence and repeated fragments", bodyOrder),
             ("parsed AX tree drives a complete synthetic approval", parsedApprovalFlow),
+            ("unquoted 1.153+ sidebar badges and German localization", unquotedBadgesAndGermanLabels),
+            ("already-answered tombstone cards are ignored", answeredCardsIgnored),
         ]
         for (name, run) in tests { run(); print("PASS \(name)") }
         print("\(tests.count) tests passed")
@@ -639,5 +641,91 @@ struct Tests {
             let a = InterfaceModel.interpret(fixture, window: 1, complete: true, viewport: [1], policy: LabelPolicy())
             check(a.view.cards.allSatisfy { $0.approval == nil }, "ambiguous or unverified action exposed")
         }
+    }
+
+    static func unquotedBadgesAndGermanLabels() {
+        let policy = LabelPolicy()
+        check(policy.needsAttention(["Linux Virtual Shifting, In Bearbeitung"]) == false, "in-progress is not attention")
+        check(policy.needsAttention(["Linux Virtual Shifting, Maßnahme erforderlich"]) == true, "unquoted German suffix badge")
+        check(policy.needsAttention(["Maßnahme erforderlich, Projekt Chat"]) == true, "unquoted German superproject prefix badge")
+        check(policy.needsAttention(["Needs attention"]) == false, "bare title without separator is not a badge")
+        check(LabelPolicy.label("Nur dieses Mal erlauben, Tastenkombination: Befehls- + Eingabetaste") == "Nur dieses Mal erlauben",
+              "German shortcut suffix stripped")
+
+        let sourceBtn = InterfaceNode(key: 4, role: "AXButton", id: source, text: ["Active Chat, In Bearbeitung"], actionable: true)
+        let targetBtn = InterfaceNode(key: 6, role: "AXButton", id: target, text: ["Other Chat, Maßnahme erforderlich"], actionable: true)
+        let sidebar = InterfaceNode(key: 2, role: "AXOutline", children: [
+            InterfaceNode(key: 3, role: "AXRow", selected: true, children: [sourceBtn]),
+            InterfaceNode(key: 5, role: "AXRow", selected: false, children: [targetBtn]),
+        ])
+        let cardGroup = InterfaceNode(key: 11, role: "AXGroup", children: [
+            InterfaceNode(key: 12, role: "AXButton", id: "tab_stop_Zulassen", actionable: true),
+            InterfaceNode(key: 13, role: "AXButton", id: "tab_stop_Nicht erlauben", actionable: true),
+            InterfaceNode(key: 14, role: "AXStaticText", value: "Befehl ausführen"),
+        ])
+        let mixedGroup = InterfaceNode(key: 15, role: "AXGroup", children: [
+            InterfaceNode(key: 16, role: "AXButton", id: "tab_stop_Allow", actionable: true),
+            InterfaceNode(key: 17, role: "AXButton", id: "tab_stop_Don’t Allow", actionable: true),
+            InterfaceNode(key: 18, role: "AXStaticText", value: "Run Command"),
+        ])
+        let mcpGroup = InterfaceNode(key: 19, role: "AXGroup", children: [
+            InterfaceNode(key: 20, role: "AXButton", id: "tab_stop_Zulassen", actionable: true),
+            InterfaceNode(key: 21, role: "AXButton", id: "tab_stop_Abbrechen", actionable: true),
+            InterfaceNode(key: 22, role: "AXStaticText", value: "Execute Code ausführen?"),
+        ])
+        let transcript = InterfaceNode(key: 7, role: "AXScrollArea", children: [
+            InterfaceNode(key: 8, role: "AXGroup", children: [
+                InterfaceNode(key: 9, role: "AXRow", children: [cardGroup, mixedGroup, mcpGroup]),
+            ]),
+        ])
+        let win = InterfaceNode(key: 1, role: "AXWindow", children: [sidebar, transcript])
+        let interpreted = InterfaceModel.interpret(win, window: 1, complete: true, viewport: [1], policy: policy)
+        check(interpreted.view.row(source)?.attention == false && interpreted.view.row(target)?.attention == true,
+              "unquoted sidebar attention parsed in 1.153+ tree")
+        check(interpreted.view.cards.count == 3, "German, mixed-case English, and MCP Cancel cards recognized")
+        let labels = Set(interpreted.view.cards.compactMap(\.approval?.label))
+        check(labels == ["Zulassen", "Allow"], "German Zulassen+Nicht erlauben/Abbrechen and English Allow+Don't Allow paired")
+    }
+
+    static func answeredCardsIgnored() {
+        let policy = LabelPolicy()
+        let sourceBtn = InterfaceNode(key: 4, role: "AXButton", id: source, text: ["Active Chat"], actionable: true)
+        let targetBtn = InterfaceNode(key: 6, role: "AXButton", id: target, text: ["Waiting Chat, Maßnahme erforderlich"], actionable: true)
+        let sidebar = InterfaceNode(key: 2, role: "AXOutline", children: [
+            InterfaceNode(key: 3, role: "AXRow", selected: true, children: [sourceBtn]),
+            InterfaceNode(key: 5, role: "AXRow", selected: false, children: [targetBtn]),
+        ])
+        let answeredGroup = InterfaceNode(key: 10, role: "AXGroup", children: [
+            InterfaceNode(key: 11, role: "AXButton", id: "tab_stop_Zulassen", selected: true, actionable: true),
+            InterfaceNode(key: 12, role: "AXButton", id: "tab_stop_Ablehnen", selected: false, actionable: true),
+            InterfaceNode(key: 13, role: "AXStaticText", value: "Already answered command"),
+        ])
+        let pendingGroup = InterfaceNode(key: 14, role: "AXGroup", children: [
+            InterfaceNode(key: 15, role: "AXButton", id: "tab_stop_Allow", selected: false, actionable: true),
+            InterfaceNode(key: 16, role: "AXButton", id: "tab_stop_Deny", selected: false, actionable: true),
+            InterfaceNode(key: 17, role: "AXStaticText", value: "Pending command"),
+        ])
+        let onlyAnswered = InterfaceNode(key: 1, role: "AXWindow", children: [
+            sidebar,
+            InterfaceNode(key: 7, role: "AXScrollArea", children: [
+                InterfaceNode(key: 8, role: "AXGroup", children: [
+                    InterfaceNode(key: 9, role: "AXRow", children: [answeredGroup]),
+                ]),
+            ]),
+        ])
+        let v1 = InterfaceModel.interpret(onlyAnswered, window: 1, complete: true, viewport: [1], policy: policy)
+        check(v1.view.cards.isEmpty, "answered tombstone card must not produce cards or block follow")
+
+        let withPending = InterfaceNode(key: 1, role: "AXWindow", children: [
+            sidebar,
+            InterfaceNode(key: 7, role: "AXScrollArea", children: [
+                InterfaceNode(key: 8, role: "AXGroup", children: [
+                    InterfaceNode(key: 9, role: "AXRow", children: [answeredGroup, pendingGroup]),
+                ]),
+            ]),
+        ])
+        let v2 = InterfaceModel.interpret(withPending, window: 1, complete: true, viewport: [1], policy: policy)
+        check(v2.view.cards.count == 1 && v2.view.cards[0].approval?.label == "Allow",
+              "only the pending card is surfaced when coexisting with an answered card")
     }
 }
