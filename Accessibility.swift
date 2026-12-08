@@ -268,7 +268,6 @@ final class AccessibilitySession {
     /// 每问一次 AXChildren 要 0.2~0.5 秒），每 3 秒重读一次等于把 AX 拖死。
     /// 任何 AX 通知都会作废缓存，所以界面真的变了会立刻重读。
     private var cachedObservation: (at: Double, views: [WindowView], captures: [Int: CapturedWindow], issues: Set<String>)?
-    private var lastFullObservation: Double = 0
     func invalidateObservation() { cachedObservation = nil }
     private var presentations: [(id: Int, window: Int, el: AXUIElement, seen: Double)] = []
     private var nextPresentation = 1
@@ -313,14 +312,16 @@ final class AccessibilitySession {
     private let windowNotifications = ["AXLayoutChanged", "AXValueChanged", "AXSelectedRowsChanged", "AXUIElementDestroyed"]
 
     func snapshot(activeWindowID: Int?, stopAfterCard: (WindowView) -> Bool = { _ in false }) -> Snapshot {
-        // 通知可能每 100ms 来一次，而一次全量读要 5 秒。两秒内一律复用上次观察，
-        // 否则读盘速度永远追不上通知速度，等于把 Gemini 的 AX 服务拖死。
         if activeWindowID == nil, let cached = cachedObservation,
-           uptime() - lastFullObservation < 2.0 || uptime() - cached.at < 15 {
+           uptime() - cached.at < 15 {
             captures = cached.captures
             readIssues = cached.issues
             return Snapshot(windows: cached.views)
         }
+        // Always discard any prior idle cache before a live read (including
+        // activeWindowID != nil reads during press/visit), so returning to idle
+        // never serves a stale pre-action snapshot with a phantom card.
+        cachedObservation = nil
         captures.removeAll(keepingCapacity: true)
         readIssues.removeAll(keepingCapacity: true)
         let (status, raw) = readAX(root, "AXWindows")
@@ -393,7 +394,6 @@ final class AccessibilitySession {
                 views.append(unobservedWindow(id))
             }
         }
-        lastFullObservation = uptime()
         if activeWindowID == nil { cachedObservation = (uptime(), views, captures, readIssues) }
         return Snapshot(windows: views)
     }

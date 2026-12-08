@@ -227,8 +227,9 @@ private final class Runner {
         let scanMs = Int((now - scanStartedAt) * 1_000)
         if options.verbose {
             let summary = snapshot.windows.map { windows in
-                "窗口=\(windows.count) 完整=\(windows.filter(\.complete).count) 选中会话=\(windows.compactMap(\.scope).count)"
-                    + " 空闲输入框=\(windows.filter(\.composerEmpty).count) 确认卡=\(windows.reduce(0) { $0 + $1.cards.count })"
+                let actionable = windows.reduce(0) { $0 + $1.cards.filter { $0.approval != nil }.count }
+                return "窗口=\(windows.count) 完整=\(windows.filter(\.complete).count) 选中会话=\(windows.compactMap(\.scope).count)"
+                    + " 空闲输入框=\(windows.filter(\.composerEmpty).count) 确认卡=\(windows.reduce(0) { $0 + $1.cards.count }) 可按=\(actionable)"
             } ?? "窗口列表不可读"
             let summaryWithIssues = session.readIssues.isEmpty ? summary : "\(summary) 诊断=\(session.readIssues.sorted().joined(separator: ","))"
             // 变化时立刻打；长时间不变也每 30 秒打一次，便于判断"是真的没事做"还是"卡住了"。
@@ -247,6 +248,7 @@ private final class Runner {
             }
         }
         if let action = step.action {
+            session.invalidateObservation()
             let failure: DispatchFailure?
             let dispatchStartedAt = uptime()
             switch session.perform(action) {
