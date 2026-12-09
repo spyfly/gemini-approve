@@ -311,6 +311,23 @@ final class AccessibilitySession {
 
     private let windowNotifications = ["AXLayoutChanged", "AXValueChanged", "AXSelectedRowsChanged", "AXUIElementDestroyed"]
 
+    static func windowElements(from root: AXUIElement) -> [AXUIElement]? {
+        let (status, raw) = readAX(root, "AXWindows")
+        guard status == .success, let listed = raw as? [AXUIElement] else { return nil }
+        if !listed.isEmpty { return listed }
+        // On macOS Spaces / Stage Manager, AXWindows can return [] while
+        // AXMainWindow / AXFocusedWindow still expose the open Gemini window.
+        var fallback: [AXUIElement] = []
+        for attr in ["AXMainWindow", "AXFocusedWindow"] {
+            let (s, value) = readAX(root, attr)
+            guard s == .success, let el = axElement(value),
+                  readAX(el, "AXRole").1 as? String == "AXWindow",
+                  !fallback.contains(where: { CFEqual($0, el) }) else { continue }
+            fallback.append(el)
+        }
+        return fallback
+    }
+
     func snapshot(activeWindowID: Int?, stopAfterCard: (WindowView) -> Bool = { _ in false }) -> Snapshot {
         if activeWindowID == nil, let cached = cachedObservation,
            uptime() - cached.at < 15 {
@@ -324,8 +341,7 @@ final class AccessibilitySession {
         cachedObservation = nil
         captures.removeAll(keepingCapacity: true)
         readIssues.removeAll(keepingCapacity: true)
-        let (status, raw) = readAX(root, "AXWindows")
-        guard status == .success, let current = raw as? [AXUIElement] else { return Snapshot(windows: nil) }
+        guard let current = Self.windowElements(from: root) else { return Snapshot(windows: nil) }
         let previous = windows
         windows = []
         for element in current where !windows.contains(where: { CFEqual($0.el, element) }) {
@@ -394,7 +410,7 @@ final class AccessibilitySession {
                 views.append(unobservedWindow(id))
             }
         }
-        if activeWindowID == nil { cachedObservation = (uptime(), views, captures, readIssues) }
+        if activeWindowID == nil, !views.isEmpty { cachedObservation = (uptime(), views, captures, readIssues) }
         return Snapshot(windows: views)
     }
 
@@ -451,8 +467,7 @@ final class AccessibilitySession {
     }
 
     func dump(filter: String?, all: Bool) {
-        let (_, raw) = readAX(root, "AXWindows")
-        for window in raw as? [AXUIElement] ?? [] {
+        for window in Self.windowElements(from: root) ?? [] {
             var reader = TreeReader(maxDepth: depth, deadline: uptime() + 5, includeDecorations: true)
             guard let tree = reader.read(window) else { continue }
             func printNode(_ node: InterfaceNode, depth: Int) {

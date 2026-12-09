@@ -284,8 +284,7 @@ private final class Runner {
                                  enabled: options.windowless == .hide && !options.machine.dryRun)
         if step.becameWindowless { log("Gemini 没有窗口，等待窗口恢复") }
         guard let action = step.action else { return }
-        let (status, raw) = readAX(session.root, "AXWindows")
-        let freshWindows = status == .success ? raw as? [AXUIElement] : nil
+        let freshWindows = AccessibilitySession.windowElements(from: session.root)
         let safe = !app.isActive && !app.isTerminated && AXIsProcessTrusted()
         switch action {
         case .reopen:
