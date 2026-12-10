@@ -82,6 +82,7 @@ struct Tests {
             ("parsed AX tree drives a complete synthetic approval", parsedApprovalFlow),
             ("unquoted 1.153+ sidebar badges and German localization", unquotedBadgesAndGermanLabels),
             ("already-answered tombstone cards are ignored", answeredCardsIgnored),
+            ("collapsed or hidden sidebar falls back to window title scope", collapsedSidebarFallback),
         ]
         for (name, run) in tests { run(); print("PASS \(name)") }
         print("\(tests.count) tests passed")
@@ -727,5 +728,32 @@ struct Tests {
         let v2 = InterfaceModel.interpret(withPending, window: 1, complete: true, viewport: [1], policy: policy)
         check(v2.view.cards.count == 1 && v2.view.cards[0].approval?.label == "Allow",
               "only the pending card is surfaced when coexisting with an answered card")
+    }
+
+    static func collapsedSidebarFallback() {
+        let policy = LabelPolicy()
+        let collapsedOutline = InterfaceNode(key: 2, role: "AXOutline", children: [
+            InterfaceNode(key: 3, role: "AXRow", children: [
+                InterfaceNode(key: 4, role: "AXHeading", id: "sidebar.taskFilterMenu", text: ["Alle minimiert"]),
+            ]),
+        ])
+        let cardGroup = InterfaceNode(key: 10, role: "AXGroup", children: [
+            InterfaceNode(key: 11, role: "AXButton", id: "tab_stop_Allow", actionable: true),
+            InterfaceNode(key: 12, role: "AXButton", id: "tab_stop_Deny", actionable: true),
+            InterfaceNode(key: 13, role: "AXStaticText", value: "Run Command"),
+        ])
+        let win = InterfaceNode(key: 1, role: "AXWindow", text: ["Gemini – GitLab Server Accessibility Diagnosis"], children: [
+            collapsedOutline,
+            InterfaceNode(key: 7, role: "AXScrollArea", children: [
+                InterfaceNode(key: 8, role: "AXGroup", children: [
+                    InterfaceNode(key: 9, role: "AXRow", children: [cardGroup]),
+                ]),
+            ]),
+        ])
+        let interpreted = InterfaceModel.interpret(win, window: 1, complete: true, viewport: [1], policy: policy)
+        check(interpreted.view.scope == Scope(window: 1, conversation: "window.title:Gemini – GitLab Server Accessibility Diagnosis"),
+              "collapsed sidebar falls back to window title scope")
+        check(interpreted.view.cards.count == 1 && interpreted.view.cards[0].approval?.label == "Allow",
+              "cards in active window are still actionable when sidebar is collapsed")
     }
 }

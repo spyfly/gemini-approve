@@ -212,8 +212,15 @@ private struct CapturedWindow {
     let clips: [Int: [AXUIElement]]
 
     func selectionIs(_ scope: Scope) -> Bool {
-        guard interpreted.view.scope == scope, let key = interpreted.selectionKey,
-              let proof = interpreted.selectionProofKey else { return false }
+        guard interpreted.view.scope == scope else { return false }
+        if scope.conversation.hasPrefix(InterfaceModel.windowScopePrefix) {
+            let expected = String(scope.conversation.dropFirst(InterfaceModel.windowScopePrefix.count))
+            guard !elements.isEmpty, readAX(elements[0], "AXRole").1 as? String == "AXWindow" else { return false }
+            let titles = [readAX(elements[0], "AXTitle").1 as? String, readAX(elements[0], "AXDescription").1 as? String]
+                .compactMap { $0 }.map(LabelPolicy.label)
+            return titles.contains(expected)
+        }
+        guard let key = interpreted.selectionKey, let proof = interpreted.selectionProofKey else { return false }
         guard readAX(elements[key], "AXIdentifier").1 as? String == scope.conversation else { return false }
         if let outline = interpreted.selectionOutlineKey, let row = interpreted.selectionRowKey {
             let (status, value) = readAX(elements[outline], "AXSelectedRows")

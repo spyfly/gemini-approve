@@ -107,6 +107,7 @@ struct ApprovalBinding {
 
 enum InterfaceModel {
     static let sidebarPrefix = "sidebar.conversation."
+    static let windowScopePrefix = "window.title:"
     private static let boundaries: Set<String> = ["AXGroup", "AXCell", "AXRow"]
 
     struct Control {
@@ -159,6 +160,8 @@ enum InterfaceModel {
         let counts = Dictionary(grouping: rows, by: { $0.0.id })
         let selected = rows.filter { $0.proof != nil }
         let current = selected.count == 1 && counts[selected[0].0.id]?.count == 1 ? selected[0] : nil
+        let windowTitle = rows.isEmpty ? root.text.map(LabelPolicy.label).first(where: { !$0.isEmpty }) : nil
+        let activeConversation = current?.0.id ?? windowTitle.map { windowScopePrefix + $0 }
         let uniqueRows = rows.filter { counts[$0.0.id]?.count == 1 }
         let composer = composers.count == 1 ? composers[0] : nil
         let composerEmpty = composer?.focused == false && composer?.value == ""
@@ -166,8 +169,8 @@ enum InterfaceModel {
         var bindings: [CardID: ApprovalBinding] = [:]
         var anchors: [Int] = []
         var uncertainControls = false
-        if let current {
-            let scope = Scope(window: window, conversation: current.0.id)
+        if let activeConversation {
+            let scope = Scope(window: window, conversation: activeConversation)
             let grouped = Dictionary(grouping: controls.flatMap { c in c.ancestors.map { ($0, c) } }, by: { $0.0 })
                 .mapValues { $0.map { $0.1 } }
             var claimed = Set<Int>()
@@ -233,7 +236,7 @@ enum InterfaceModel {
                 else { uncertainControls = true }
             }
         }
-        return InterpretedWindow(view: WindowView(id: window, selection: current?.0.id, complete: complete && !uncertainControls,
+        return InterpretedWindow(view: WindowView(id: window, selection: activeConversation, complete: complete && !uncertainControls,
                                                   composerEmpty: composerEmpty, rows: uniqueRows.map { $0.0 },
                                                   cards: result, viewport: viewport),
                                  selectionKey: current?.key, selectionProofKey: current?.proof,
